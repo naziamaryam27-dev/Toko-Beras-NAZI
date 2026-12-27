@@ -494,7 +494,8 @@
       hppMethod: 'average',
       printLogo: false,
       printerName: '',
-      backupEmail: ''
+      backupEmail: '',
+      driveScriptUrl: ''
     },
     categories: [
       { id: 'cat_beras', name: 'Beras' },
@@ -2077,7 +2078,17 @@
           <label>Email Tujuan Backup</label>
           <input type="email" class="input" id="setBackupEmail" value="${esc(st.backupEmail || '')}" placeholder="contoh@gmail.com">
         </div>
-        <button type="button" class="btn btn-primary btn-block mb-2" id="btnBackupEmail">Backup ke Email (JSON + Ringkasan)</button>
+        <div class="field">
+          <div class="row-between" style="margin-bottom:4px">
+            <label style="margin-bottom:0">URL Google Apps Script Drive (Opsional 1-Klik)</label>
+            <button type="button" class="btn btn-outline btn-sm" id="btnDriveGuide" style="padding:3px 8px;font-size:11px">Skrip & Panduan</button>
+          </div>
+          <input type="url" class="input" id="setDriveUrl" value="${esc(st.driveScriptUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec">
+        </div>
+        <div class="grid-2 mb-2">
+          <button type="button" class="btn btn-green" id="btnBackupDrive">Backup ke Drive</button>
+          <button type="button" class="btn btn-primary" id="btnBackupEmail">Backup ke Email</button>
+        </div>
         <div class="grid-2 mb-2">
           <button type="button" class="btn btn-amber" id="btnBackupJson">Unduh JSON</button>
           <button type="button" class="btn btn-outline" id="btnRestoreJson">Pulihkan JSON</button>
@@ -2096,12 +2107,107 @@
       st.hppMethod = document.getElementById('setHpp').value;
       st.printLogo = document.getElementById('setPrintLogo').checked;
       st.backupEmail = document.getElementById('setBackupEmail').value.trim();
+      st.driveScriptUrl = document.getElementById('setDriveUrl').value.trim();
       saveState(); showToast('Pengaturan disimpan'); renderTopbar();
     });
     document.getElementById('btnConnBT').addEventListener('click', connectPrinter);
     document.getElementById('btnTestBT').addEventListener('click', () => {
       writeEscPosText(`      ${st.storeName}\n--------------------------------\nTES CETAK PRINTER THERMAL OK!\n${formatDateTime(new Date().toISOString())}\n--------------------------------`);
     });
+    const DRIVE_APPS_SCRIPT = `function doPost(e) {
+  var data = JSON.parse(e.postData.contents);
+  var folderName = 'Backup Toko Beras NAZIA';
+  var folders = DriveApp.getFoldersByName(folderName);
+  var folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(folderName);
+  folder.createFile(data.fileName, data.content, MimeType.PLAIN_TEXT);
+  return ContentService.createTextOutput('OK');
+}`;
+
+    document.getElementById('btnDriveGuide').addEventListener('click', () => {
+      openModal(
+        'Setup 1-Klik Google Drive (Gratis)',
+        `
+          <p style="font-size:12.5px;color:#334155;margin:0 0 8px;line-height:1.5">
+            <strong>Tanpa setup pun bisa:</strong> cukup kosongkan URL, lalu tekan <strong>Backup ke Drive</strong> di HP Android dan pilih ikon <strong>Drive</strong> di menu berbagi.<br><br>
+            Jika ingin <strong>1 klik langsung masuk ke folder Google Drive</strong> otomatis, pasang skrip gratis ini sekali saja:
+          </p>
+          <ol style="font-size:12px;color:#334155;padding-left:18px;margin:0 0 10px;line-height:1.5">
+            <li>Buka <strong>script.google.com</strong> → klik <strong>Project Baru</strong>.</li>
+            <li>Hapus isi lama, lalu tempel skrip di bawah ini dan simpan.</li>
+            <li>Klik <strong>Terapkan (Deploy) → Deployment Baru → Aplikasi Web</strong>.</li>
+            <li>Set <em>Jalankan sebagai</em>: <strong>Saya</strong>, <em>Yang memiliki akses</em>: <strong>Siapa saja</strong> → klik <strong>Terapkan</strong>, lalu salin URL Web App-nya ke kolom URL Drive.</li>
+          </ol>
+          <textarea id="driveScriptCode" readonly style="width:100%;height:145px;font-family:monospace;font-size:11px;padding:8px;border:1px solid var(--border);border-radius:10px;background:var(--surface-soft);color:var(--text)">${esc(DRIVE_APPS_SCRIPT)}</textarea>
+        `,
+        `<button type="button" class="btn btn-outline" id="drvGuideClose">Tutup</button>
+         <button type="button" class="btn btn-primary" id="drvCopyScript">Salin Skrip</button>`
+      );
+      document.getElementById('drvGuideClose').addEventListener('click', closeModal);
+      document.getElementById('drvCopyScript').addEventListener('click', async () => {
+        const ta = document.getElementById('driveScriptCode');
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(ta.value);
+          } else {
+            ta.select();
+            document.execCommand('copy');
+          }
+          showToast('Skrip Google Apps Script disalin!');
+        } catch (e) {
+          ta.select();
+          document.execCommand('copy');
+          showToast('Skrip disalin!');
+        }
+      });
+    });
+
+    document.getElementById('btnBackupDrive').addEventListener('click', async () => {
+      const url = document.getElementById('setDriveUrl').value.trim();
+      st.driveScriptUrl = url;
+      saveState();
+      const tgl = todayISO();
+      const fileName = `backup_toko_beras_nazia_${tgl}.json`;
+      const jsonStr = JSON.stringify(state, null, 2);
+
+      if (url && url.startsWith('https://')) {
+        showToast('Mengunggah backup ke Google Drive...');
+        try {
+          await fetch(url, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ fileName, content: jsonStr })
+          });
+          showToast('Backup terkirim ke folder "Backup Toko Beras NAZIA" di Drive!');
+          return;
+        } catch (err) {
+          showToast('Gagal kirim ke URL Drive. Cek koneksi internet.');
+          return;
+        }
+      }
+
+      try {
+        const file = new File([jsonStr], fileName, { type: 'application/json' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: `Backup ${st.storeName} (${tgl})`,
+            text: `Pilih Google Drive untuk menyimpan ${fileName}`,
+            files: [file]
+          });
+          showToast('Pilih Google Drive untuk menyimpan file backup!');
+          return;
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+
+      const dl = document.createElement('a');
+      dl.href = URL.createObjectURL(new Blob([jsonStr], { type: 'application/json' }));
+      dl.download = fileName;
+      dl.click();
+      showToast('File JSON diunduh. Unggah ke Google Drive atau isi URL Skrip untuk 1-klik.');
+    });
+
     document.getElementById('btnBackupEmail').addEventListener('click', async () => {
       const email = document.getElementById('setBackupEmail').value.trim();
       st.backupEmail = email;
